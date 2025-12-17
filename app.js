@@ -1,0 +1,1374 @@
+import { BASE_URL } from "./api.js";
+
+
+const content = document.getElementById("dynamic-content");
+const links = document.querySelectorAll(".history__menu-link");
+
+
+
+
+const KINE_TREATMENTS = {
+  "Dr. Francisca torres": [
+    {
+      name: "1 sesión de kinesiología de piso pélvico",
+      duration: "45 minutos",
+      price: "$25.000",
+    },
+    {
+      name: "Plan 4 sesiones postparto",
+      duration: "4 sesiones • 1 mes",
+      price: "$90.000",
+    },
+    {
+      name: "Evaluación inicial suelo pélvico",
+      duration: "60 minutos",
+      price: "$35.000",
+    },
+  ],
+  "Dr. Ignacio Valdés": [
+    {
+      name: "Kinesiología neurológica adulto",
+      duration: "45 minutos",
+      price: "$25.000",
+    },
+    {
+      name: "Rehabilitación post-ACV",
+      duration: "55 minutos",
+      price: "$35.000",
+    },
+    {
+      name: "Evaluación neurológica",
+      duration: "60 minutos",
+      price: "$40.000",
+    },
+  ],
+  "Dr. Matias Olivares": [
+    {
+      name: "Rehabilitación respiratoria adultos",
+      duration: "45 minutos",
+      price: "$25.000",
+    },
+    {
+      name: "Rehabilitación respiratoria pediátrica",
+      duration: "45 minutos",
+      price: "$25.000",
+    },
+    {
+      name: "Evaluación respiratoria",
+      duration: "60 minutos",
+      price: "$35.000",
+    },
+  ],
+};
+
+const DEFAULT_TREATMENTS = [
+  {
+    name: "1 sesión de kinesiología",
+    duration: "45 minutos",
+    price: "$25.000",
+  },
+  {
+    name: "Plan 3 sesiones",
+    duration: "3 sesiones • 1 semana",
+    price: "$70.000",
+  },
+  {
+    name: "Evaluación kinesiológica",
+    duration: "60 minutos",
+    price: "$35.000",
+  },
+];
+
+/****************************************************
+ * Helpers
+ ****************************************************/
+
+function withNgrokHeader(headers = {}) {
+  return { "ngrok-skip-browser-warning": "true", ...headers };
+}
+
+async function fetchJson(url, options = {}) {
+  const res = await fetch(url, { ...options, headers: withNgrokHeader(options.headers || {}) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function safeParseJSON(str, fallback = null) {
+  try { return JSON.parse(str); } catch { return fallback; }
+}
+
+function startOfWeekMonday(date) {
+  const d = new Date(date);
+  const day = d.getDay(); // 0=Dom ... 6=Sáb
+  const diff = (day + 6) % 7; // Lun -> 0
+  d.setDate(d.getDate() - diff);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function addDays(date, days) {
+  const d = new Date(date);
+  d.setDate(d.getDate() + days);
+  return d;
+}
+
+function getInitials(name = "") {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("") || "KI";
+}
+
+function formatWeekLabel(startDate) {
+  const end = addDays(startDate, 6);
+  const startTxt = startDate.toLocaleDateString("es-CL", { day: "2-digit", month: "short" }).replace(".", "");
+  const endTxt = end.toLocaleDateString("es-CL", { day: "2-digit", month: "short" }).replace(".", "");
+  const yearTxt = startDate.getFullYear();
+  return `${startTxt} — ${endTxt} ${yearTxt}`;
+}
+
+function formatDayLabel(dateObj) {
+  // "lunes, 09 de diciembre"
+  return dateObj.toLocaleDateString("es-CL", { weekday: "long", day: "2-digit", month: "long" });
+}
+
+function toISODateLocal(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+
+
+function hourFromTimeStr(timeStr) {
+  const h = parseInt((timeStr || "").slice(0, 2), 10);
+  return Number.isFinite(h) ? h : 0;
+}
+
+function getPhotoClassForKineName(name = "") {
+  const n = name.toLowerCase();
+  if (n.includes("ignacio")) return "schedule-profile__photo--ignacio";
+  if (n.includes("mart")) return "schedule-profile__photo--martin";
+  if (n.includes("javier")) return "schedule-profile__photo--javier";
+  if (n.includes("isidora")) return "schedule-profile__photo--isidora";
+  return "schedule-profile__photo--lissette";
+}
+
+/****************************************************
+ * Autenticación UI (Header)
+ ****************************************************/
+
+function isUserLoggedIn() {
+  const token = localStorage.getItem("authToken");
+  const rawUser = localStorage.getItem("user");
+  return !!token && !!rawUser;
+}
+
+function updateAuthUI() {
+  const loginLink = document.querySelector("[data-auth-link]");
+  const labelSpan = document.querySelector("[data-auth-label]");
+  const userSpan  = document.querySelector("[data-auth-user]");
+
+  // Si esta página no tiene header con estos elementos, salimos.
+  if (!loginLink || !labelSpan || !userSpan) return;
+
+  const token   = localStorage.getItem("authToken");
+  const rawUser = localStorage.getItem("user");
+
+  if (token && rawUser) {
+    let name = "Paciente";
+    try {
+      const user = JSON.parse(rawUser);
+      name = user.name || user.full_name || user.email || name;
+    } catch (e) {
+      console.warn("No se pudo parsear user desde localStorage:", e);
+    }
+
+    labelSpan.textContent = "Cerrar sesión";
+    userSpan.textContent  = `Hola, ${name}`;
+
+    loginLink.href = "#";
+    loginLink.onclick = (ev) => {
+      ev.preventDefault();
+      localStorage.removeItem("authToken");
+      localStorage.removeItem("user");
+      window.location.href = "ingreseAqui.html";
+    };
+  } else {
+    labelSpan.textContent = "Ingresar";
+    userSpan.textContent  = "Invitado";
+    loginLink.href = "ingreseAqui.html";
+    loginLink.onclick = null;
+  }
+}
+
+// Compatibilidad con llamadas existentes
+window.updateAuthUI = updateAuthUI;
+
+/**
+ * agendar.html
+ * - Lista profesionales reales desde el backend
+ * - Muestra perfil + servicios
+ * - "Ver horarios" => guarda pendingBooking y te manda a horarios.html (UI antigua)
+ */
+async function initKineDirectory() {
+  const directoryRoot = document.querySelector("[data-kine-directory]");
+  if (!directoryRoot) return;
+
+  const listEl = directoryRoot.querySelector("[data-kine-list]");
+  const placeholder = directoryRoot.querySelector(".kine-directory__placeholder");
+  const detailEmpty = directoryRoot.querySelector("[data-kine-empty]");
+  const detailProfile = directoryRoot.querySelector("[data-kine-profile]");
+
+  const avatarEl = directoryRoot.querySelector("[data-kine-avatar]");
+  const nameEl = directoryRoot.querySelector("[data-kine-name]");
+  const specialtyEl = directoryRoot.querySelector("[data-kine-specialty]");
+  const boxEl = directoryRoot.querySelector("[data-kine-box]");
+  const rutEl = directoryRoot.querySelector("[data-kine-rut]");
+  const descEl = directoryRoot.querySelector("[data-kine-description]");
+  const phoneEl = directoryRoot.querySelector("[data-kine-phone]");
+  const phoneLinkEl = directoryRoot.querySelector("[data-kine-phone-link]");
+  const emailEl = directoryRoot.querySelector("[data-kine-email]");
+  const emailLinkEl = directoryRoot.querySelector("[data-kine-email-link]");
+
+  const servicesContainer = directoryRoot.querySelector("[data-kine-services]");
+  const slotsContainer = directoryRoot.querySelector("[data-kine-slots]");
+
+  if (placeholder) placeholder.style.display = "flex";
+
+  let professionals = [];
+  try {
+    const res = await fetch(BASE_URL + "api/kinesiologists", {
+      headers: withNgrokHeader(),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    professionals = await res.json();
+  } catch (err) {
+    console.error("Error cargando kinesiologos:", err);
+    if (placeholder) placeholder.innerHTML = "<p>Error al cargar los profesionales.</p>";
+    return;
+  }
+
+  if (placeholder) placeholder.style.display = "none";
+  if (listEl) listEl.innerHTML = "";
+
+  professionals.forEach((kine) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "kine-directory__item";
+    item.dataset.id = kine.id;
+    item.setAttribute("aria-current", "false");
+
+    const avatar = document.createElement("div");
+    avatar.className = "kine-directory__avatar";
+    avatar.textContent = getInitials(kine.name);
+
+    const info = document.createElement("div");
+    info.className = "kine-directory__info";
+
+    const title = document.createElement("h4");
+    title.textContent = kine.name || "Profesional";
+
+    const specialty = document.createElement("p");
+    specialty.textContent = kine.specialty || "Kinesiología";
+
+    const chevron = document.createElement("span");
+    chevron.className = "kine-directory__chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "›";
+
+    info.appendChild(title);
+    info.appendChild(specialty);
+
+    item.appendChild(avatar);
+    item.appendChild(info);
+    item.appendChild(chevron);
+
+    item.addEventListener("click", () => showKineDetail(kine));
+    listEl.appendChild(item);
+  });
+
+  function showKineDetail(k) {
+    // activo en lista
+    listEl?.querySelectorAll(".kine-directory__item").forEach((btn) => {
+      const isActive = btn.dataset.id == k.id;
+      btn.classList.toggle("kine-directory__item--active", isActive);
+      btn.setAttribute("aria-current", isActive ? "true" : "false");
+    });
+
+    if (detailEmpty) detailEmpty.hidden = true;
+    if (detailProfile) detailProfile.hidden = false;
+
+    if (nameEl) nameEl.textContent = k.name || "";
+    if (specialtyEl) specialtyEl.textContent = k.specialty || "";
+    if (boxEl) boxEl.textContent = k.box || "";
+    if (rutEl) rutEl.textContent = k.rut || "";
+    if (descEl) descEl.textContent = k.description || "";
+
+    if (phoneEl) phoneEl.textContent = k.phone_number || "";
+    if (phoneLinkEl) phoneLinkEl.href = k.phone_number ? `https://wa.me/56${k.phone_number}` : "#";
+
+    if (emailEl) emailEl.textContent = k.email || "";
+    if (emailLinkEl) emailLinkEl.href = k.email ? `mailto:${k.email}` : "#";
+
+     if (avatarEl) {
+      avatarEl.style.backgroundImage = `url('./img/default-kine.jpg')`;
+      avatarEl.textContent = getInitials(k.name);
+    }
+
+    renderServices(k);
+
+    // Ya no cargamos slots aquí (se hace en horarios.html)
+    if (slotsContainer) {
+      slotsContainer.innerHTML = `
+        <p class="kine-directory__slots-empty">
+          Selecciona “Ver horarios” en un servicio para continuar en la pestaña de horarios.
+        </p>
+      `;
+    }
+  }
+
+  function renderServices(kine) {
+    if (!servicesContainer) return;
+
+    const treatments = KINE_TREATMENTS[kine.name] || DEFAULT_TREATMENTS;
+
+    servicesContainer.innerHTML = `
+      <h3 class="kine-services__title">Selecciona un servicio</h3>
+      <div class="kine-services__grid"></div>
+    `;
+
+    const grid = servicesContainer.querySelector(".kine-services__grid");
+
+    treatments.forEach((t) => {
+      const card = document.createElement("article");
+      card.className = "service-card";
+      card.innerHTML = `
+        <div class="service-card__info">
+          <h4>${t.name}</h4>
+          <span>${t.duration}</span>
+        </div>
+        <strong class="service-card__price">${t.price}</strong>
+      `;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "service-card__action";
+      btn.textContent = "Ver horarios";
+
+      btn.addEventListener("click", () => {
+        // selección visual
+        grid.querySelectorAll(".service-card").forEach((c) => c.classList.remove("service-card--selected"));
+        card.classList.add("service-card--selected");
+
+        const pendingBooking = {
+          kinesiologistId: kine.id,
+          kinesiologistName: kine.name,
+          kinesiologistSpecialty: kine.specialty || "",
+          serviceName: t.name,
+          serviceDuration: t.duration,
+          servicePrice: t.price,
+          modality: "Presencial",
+        };
+
+        localStorage.setItem("pendingBooking", JSON.stringify(pendingBooking));
+        window.location.href = `horarios.html?kineId=${encodeURIComponent(kine.id)}`;
+      });
+
+      card.appendChild(btn);
+      grid.appendChild(card);
+    });
+  }
+
+  // autoselección para no dejar vacío
+  if (professionals.length) showKineDetail(professionals[0]);
+}
+
+/**
+ * horarios.html (UI antigua)
+ * - Carga profesionales reales
+ * - Renderiza semana (7 días) con diseño .schedule-day
+ * - Carga slots por día desde: /api/kinesiologists/<id>/slots/?date=YYYY-MM-DD
+ * - Guarda todo en pendingBooking y habilita "Continuar"
+ */
+async function initSchedulePage() {
+  const page = document.body?.dataset?.page;
+  if (page !== "horarios") return;
+
+  console.log("Init página HORARIOS (agenda semanal)");
+
+  const professionalSelect = document.querySelector("[data-schedule-professional]");
+  const weekLabelEl = document.querySelector("[data-schedule-week-label]");
+  const weekRoot = document.querySelector("[data-schedule-week]");
+  const prevBtn = document.querySelector("[data-schedule-prev]");
+  const nextBtn = document.querySelector("[data-schedule-next]");
+
+  const slotsSection = document.querySelector("[data-schedule-slots]");
+  const dayLabelEl = document.querySelector("[data-schedule-day-label]");
+  const emptyEl = document.querySelector("[data-schedule-empty]");
+
+  const morningGroup = document.querySelector('[data-slot-group="morning"]');
+  const afternoonGroup = document.querySelector('[data-slot-group="afternoon"]');
+  const morningList = document.querySelector('[data-slot-period="morning"]');
+  const afternoonList = document.querySelector('[data-slot-period="afternoon"]');
+
+  // Summary
+  const photoEl = document.querySelector("[data-schedule-photo]");
+  const roleEl = document.querySelector("[data-schedule-role]");
+  const nameEl = document.querySelector("[data-schedule-name]");
+
+  const serviceTitleEl = document.querySelector("[data-schedule-service]");
+  const modalityEl = document.querySelector("[data-schedule-modality]");
+  const durationEl = document.querySelector("[data-schedule-duration]");
+  const priceEl = document.querySelector("[data-schedule-price]");
+
+  const selectionLabelEl = document.querySelector("[data-schedule-selection-label]");
+  const confirmBtn = document.querySelector("[data-schedule-confirm]");
+
+  if (!professionalSelect || !weekRoot || !confirmBtn) {
+    console.warn("horarios.html: faltan elementos data-schedule-* en el DOM");
+    return;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const urlKineId = params.get("kineId");
+
+  // pendingBooking viene desde agendar.html
+  let pending = safeParseJSON(localStorage.getItem("pendingBooking"), {}) || {};
+
+  let professionals = [];
+  try {
+    professionals = await fetchJson(BASE_URL + "api/kinesiologists");
+  } catch (err) {
+    console.error("No se pudieron cargar los profesionales:", err);
+    professionalSelect.innerHTML = `<option value="">Error al cargar</option>`;
+    return;
+  }
+
+  // Selección inicial: URL kineId > pendingBooking > primero
+  const initialKineId = urlKineId || pending.kinesiologistId || (professionals[0]?.id ? String(professionals[0].id) : "");
+  let selectedKine = professionals.find((p) => String(p.id) === String(initialKineId)) || professionals[0] || null;
+
+  // Pintar select
+  professionalSelect.innerHTML = "";
+  professionals.forEach((k) => {
+    const opt = document.createElement("option");
+    opt.value = String(k.id);
+    opt.textContent = k.name;
+    professionalSelect.appendChild(opt);
+  });
+  if (selectedKine) professionalSelect.value = String(selectedKine.id);
+
+  // Estado de semana + cache
+  let weekStart = startOfWeekMonday(new Date());
+  const minWeekStart = startOfWeekMonday(new Date());
+  let selectedDayISO = null;
+  let selectedSlot = null;
+  let weekCache = new Map(); // iso => slots[]
+
+  function setSummaryProfessional(k) {
+    if (!k) return;
+    if (nameEl) nameEl.textContent = k.name || "";
+    if (roleEl) roleEl.textContent = k.specialty || "";
+    if (photoEl) photoEl.className = `schedule-profile__photo ${getPhotoClassForKineName(k.name)}`;
+
+    // Mantener pendingBooking actualizado
+    pending = {
+      ...pending,
+      kinesiologistId: k.id,
+      kinesiologistName: k.name,
+      kinesiologistSpecialty: k.specialty || "",
+    };
+    localStorage.setItem("pendingBooking", JSON.stringify(pending));
+  }
+
+  function setSummaryService() {
+    if (serviceTitleEl) serviceTitleEl.textContent = pending.serviceName || "Sesión de kinesiología";
+    if (modalityEl) modalityEl.textContent = pending.modality || "Presencial";
+    if (durationEl) durationEl.textContent = pending.serviceDuration || "45 minutos";
+    if (priceEl) priceEl.textContent = pending.servicePrice || "$0";
+  }
+
+  function setSelectionLabel(text) {
+    if (selectionLabelEl) selectionLabelEl.textContent = text || "Ninguna hora seleccionada";
+  }
+
+  function clearSlotsUI() {
+    if (morningList) morningList.innerHTML = "";
+    if (afternoonList) afternoonList.innerHTML = "";
+    if (morningGroup) morningGroup.hidden = true;
+    if (afternoonGroup) afternoonGroup.hidden = true;
+    if (emptyEl) emptyEl.hidden = true;
+    if (slotsSection) slotsSection.hidden = true;
+  }
+
+  function selectDayButton(iso) {
+    weekRoot.querySelectorAll(".schedule-day").forEach((b) => b.classList.remove("schedule-day--selected"));
+    const btn = weekRoot.querySelector(`.schedule-day[data-date="${iso}"]`);
+    if (btn) btn.classList.add("schedule-day--selected");
+  }
+
+  function makeDayButton(dateObj, slotsCount) {
+    const iso = toISODateLocal(dateObj);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "schedule-day";
+    btn.dataset.date = iso;
+    btn.setAttribute("role", "listitem");
+
+    const dayName = dateObj.toLocaleDateString("es-CL", { weekday: "short" }).replace(".", "");
+    const dayNum = dateObj.toLocaleDateString("es-CL", { day: "2-digit" });
+    const month = dateObj.toLocaleDateString("es-CL", { month: "short" }).replace(".", "");
+
+    btn.innerHTML = `
+      <span class="schedule-day__name">${dayName}</span>
+      <span class="schedule-day__date">${dayNum} ${month}</span>
+      <span class="schedule-day__info">${slotsCount} dispo..</span>
+    `;
+
+    const todayIso = toISODateLocal(new Date());
+    const blocked = slotsCount === 0 || iso < todayIso;
+    if (blocked) {
+      btn.dataset.state = "blocked";
+      btn.disabled = true;
+      return btn;
+    }
+
+    btn.addEventListener("click", () => {
+      selectedDayISO = iso;
+      selectedSlot = null;
+      setSelectionLabel("Ninguna hora seleccionada");
+      confirmBtn.disabled = true;
+
+      selectDayButton(iso);
+      renderSlotsForDay(dateObj, weekCache.get(iso) || []);
+    });
+
+    return btn;
+  }
+
+  function makeSlotBtn(slot) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "schedule-slot";
+    b.textContent = (slot.start_time || "").slice(0, 5);
+
+    b.addEventListener("click", () => {
+      document.querySelectorAll(".schedule-slot").forEach((x) => x.classList.remove("is-selected"));
+      b.classList.add("is-selected");
+
+      selectedSlot = slot;
+      const iso = slot.date || selectedDayISO;
+      const time = (slot.start_time || "").slice(0, 5);
+      setSelectionLabel(`${iso} • ${time}`);
+
+      // Actualizar pendingBooking con fecha/hora
+      pending = {
+        ...pending,
+        date: iso,
+        startTime: slot.start_time,
+        endTime: slot.end_time || null,
+      };
+      localStorage.setItem("pendingBooking", JSON.stringify(pending));
+
+      confirmBtn.disabled = false;
+    });
+
+    return b;
+  }
+
+  function renderSlotsForDay(dateObj, slots) {
+    if (!slotsSection) return;
+
+    clearSlotsUI();
+
+    // 1) Mostrar sección
+slotsSection.hidden = false;
+
+// 2) Marcar estado abierto (esto es CLAVE por tu CSS)
+slotsSection.dataset.state = "open";
+
+// 3) Setear altura para el max-height animado
+requestAnimationFrame(() => {
+  const h = slotsSection.scrollHeight;
+  slotsSection.style.setProperty("--schedule-slots-height", `${h}px`);
+});
+
+    if (dayLabelEl) dayLabelEl.textContent = formatDayLabel(dateObj);
+
+    const morning = [];
+    const afternoon = [];
+
+    (slots || []).forEach((s) => {
+      const h = hourFromTimeStr(s.start_time);
+      (h < 13 ? morning : afternoon).push(s);
+    });
+
+    if (morning.length) {
+      if (morningGroup) morningGroup.hidden = false;
+      morning.forEach((s) => morningList?.appendChild(makeSlotBtn(s)));
+    }
+
+    if (afternoon.length) {
+      if (afternoonGroup) afternoonGroup.hidden = false;
+      afternoon.forEach((s) => afternoonList?.appendChild(makeSlotBtn(s)));
+    }
+
+    const isEmpty = !morning.length && !afternoon.length;
+    if (emptyEl) emptyEl.hidden = !isEmpty;
+  }
+
+  async function loadWeekSlots(transitionDir = "") {
+      if (!selectedKine) return;
+
+    clearSlotsUI();
+      setSelectionLabel("Ninguna hora seleccionada");
+      confirmBtn.disabled = true;
+    if (weekLabelEl) weekLabelEl.textContent = formatWeekLabel(weekStart)
+
+    // Deshabilitar retroceso si ya estás en la semana actual
+      if (prevBtn) prevBtn.disabled = weekStart.getTime() <= minWeekStart.getTime();
+
+      const shouldAnimate = transitionDir === "forward" || transitionDir === "backward";
+      if (shouldAnimate) {
+        weekRoot.dataset.transition = transitionDir;
+      } else {
+        weekRoot.removeAttribute("data-transition");
+      }
+
+
+    const days = [];
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(weekStart, i);
+        const iso = toISODateLocal(d);
+        days.push({ date: d, iso });
+      }
+
+    weekRoot.innerHTML = "";
+    weekRoot.setAttribute("aria-busy", "true");
+
+    try {
+      const results = await Promise.all(
+        days.map((info) =>
+          fetchJson(`${BASE_URL}api/kinesiologists/${selectedKine.id}/slots/?date=${info.iso}`)
+            .catch(() => [])
+        )
+      );
+
+      weekCache = new Map();
+      results.forEach((slots, idx) => {
+        weekCache.set(days[idx].iso, Array.isArray(slots) ? slots : []);
+      });
+
+      days.forEach((info) => {
+        const slots = weekCache.get(info.iso) || [];
+        weekRoot.appendChild(makeDayButton(info.date, slots.length));
+      });
+
+      // Auto-abrir el día de hoy (o el siguiente disponible) para que se desplieguen las horas
+      const todayIso = toISODateLocal(new Date());
+      const inCurrentWeek = weekStart.getTime() === minWeekStart.getTime();
+
+      const pickFrom = inCurrentWeek ? days.filter((d) => d.iso >= todayIso) : days;
+      const firstAvailable = pickFrom.find((d) => (weekCache.get(d.iso) || []).length > 0 && d.iso >= todayIso);
+
+      if (firstAvailable) {
+        selectedDayISO = firstAvailable.iso;
+        selectDayButton(firstAvailable.iso);
+        renderSlotsForDay(firstAvailable.date, weekCache.get(firstAvailable.iso) || []);
+      }
+    } finally {
+      weekRoot.setAttribute("aria-busy", "false");
+
+      if (shouldAnimate) {
+        const clearTransition = () => {
+          weekRoot.removeAttribute("data-transition");
+          weekRoot.removeEventListener("animationend", clearTransition);
+        };
+        weekRoot.addEventListener("animationend", clearTransition);
+      }
+    }
+  }
+
+  // Eventos
+  professionalSelect.addEventListener("change", async () => {
+    const id = professionalSelect.value;
+    selectedKine = professionals.find((p) => String(p.id) === String(id)) || null;
+
+    setSummaryProfessional(selectedKine);
+    weekStart = startOfWeekMonday(new Date());
+    selectedDayISO = null;
+    selectedSlot = null;
+
+     await loadWeekSlots();
+  });
+
+  prevBtn?.addEventListener("click", async () => {
+    const candidate = addDays(weekStart, -7);
+    // No permitir retroceder a semanas anteriores a la semana actual
+    weekStart = candidate.getTime() < minWeekStart.getTime() ? new Date(minWeekStart) : candidate;
+    selectedDayISO = null;
+    selectedSlot = null;
+    await loadWeekSlots("backward");
+  });
+
+  nextBtn?.addEventListener("click", async () => {
+    weekStart = addDays(weekStart, +7);
+    selectedDayISO = null;
+    selectedSlot = null;
+    await loadWeekSlots("forward");
+  });
+
+  confirmBtn.addEventListener("click", () => {
+    // pendingBooking ya tiene kine + servicio + (si seleccionó) fecha/hora
+    if (!pending?.date || !pending?.startTime) return;
+
+    if (!isUserLoggedIn()) window.location.href = "datos.html";
+    else window.location.href = "historial.html";
+  });
+
+  // Boot
+  setSummaryService();
+  setSummaryProfessional(selectedKine);
+  await loadWeekSlots();
+}
+
+function initLoginSystem() {
+  const loginForm = document.querySelector("#loginForm");
+  if (!loginForm) return;
+
+  loginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+
+    const email = document.querySelector("#email").value.trim();
+    const password = document.querySelector("#password").value.trim();
+
+    try {
+      const response = await fetch(`${BASE_URL}api/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "ngrok-skip-browser-warning": "true",
+        },
+        body: JSON.stringify({ email, password }),
+      });
+
+    
+      if (!response.ok) {
+        console.error("Login HTTP error:", response.status);
+        alert("Credenciales incorrectas.");
+        return;
+      }
+
+      const data = await response.json(); // aquí ya es seguro
+
+      console.log("Usuario logeado, podrías ir al siguiente paso", data);
+
+      // Guardar sesión
+      localStorage.setItem("authToken", data.token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+
+      // Redirigir al perfil / historial
+      window.location.href = "historial.html";
+    } catch (err) {
+      console.error("Error al iniciar sesión:", err);
+      alert("Ocurrió un error al iniciar sesión. Intenta de nuevo.");
+    }
+  });
+}
+
+function initPatientDataPage() {
+  const page = document.body.dataset.page;
+  if (page !== "datos") return;
+
+  console.log("Init página DATOS (registro de paciente)");
+
+  // Elementos del formulario
+  const rutInput = document.querySelector("[data-patient-rut]");
+  const nameInput = document.querySelector("[data-patient-fullname]");
+  const emailInput = document.querySelector("[data-patient-email]");
+  const phoneInput = document.querySelector("[data-patient-phone]");
+  const passwordInput = document.querySelector("[data-patient-password]");
+  const passwordConfirmInput = document.querySelector("[data-patient-password-confirm]");
+  const submitBtn = document.querySelector("[data-patient-submit]");
+
+  // Spans de error
+  const rutError = document.querySelector("[data-rut-error]");
+  const nameError = document.querySelector("[data-name-error]");
+  const emailError = document.querySelector("[data-email-error]");
+  const phoneError = document.querySelector("[data-phone-error]");
+  const passwordError = document.querySelector("[data-password-error]");
+  const passwordConfirmError = document.querySelector("[data-password-confirm-error]");
+
+  // Elementos del resumen (tarjeta derecha)
+  const kineNameEl = document.querySelector("[data-patient-name]");
+  const kineRoleEl = document.querySelector("[data-patient-role]");
+  const serviceTitleEl = document.querySelector("[data-patient-service]");
+  const modalityEl = document.querySelector("[data-patient-modality]");
+  const durationEl = document.querySelector("[data-patient-duration]");
+  const priceEl = document.querySelector("[data-patient-price]");
+  const selectionEl = document.querySelector("[data-patient-selection]");
+
+  /***********************************************************
+   * 1) Cargar info de la hora guardada en localStorage
+   ***********************************************************/
+  try {
+    const pendingStr = localStorage.getItem("pendingBooking");
+    console.log("pendingBooking en datos.html:", pendingStr);
+    if (pendingStr) {
+      const pending = JSON.parse(pendingStr);
+      console.log("pendingBooking parseado:", pending);
+
+      if (kineNameEl && pending.kinesiologistName) {
+        kineNameEl.textContent = pending.kinesiologistName;
+      }
+      if (kineRoleEl && pending.specialty) {
+        kineRoleEl.textContent = pending.specialty;
+      }
+      if (serviceTitleEl && pending.serviceName) {
+        serviceTitleEl.textContent = pending.serviceName;
+      }
+      if (durationEl && pending.duration) {
+        durationEl.textContent = pending.duration;
+      }
+      if (priceEl && pending.price) {
+        priceEl.textContent = pending.price;
+      }
+
+      // 👈 AQUÍ ESTABA EL BUG: startTime vs start_time
+      const start = pending.startTime || pending.start_time;
+      if (selectionEl && pending.date && start) {
+        const hora = start.slice(0, 5);
+        selectionEl.textContent = `${pending.date} a las ${hora} hrs`;
+      }
+    }
+  } catch (e) {
+    console.warn("No se pudo leer pendingBooking:", e);
+  }
+
+  /***********************************************************
+   * Helper para limpiar errores
+   ***********************************************************/
+  function clearErrors() {
+    [rutError, nameError, emailError, phoneError, passwordError, passwordConfirmError]
+      .forEach((el) => {
+        if (el) el.textContent = "";
+      });
+  }
+
+  /***********************************************************
+   * 2) Click en "CONFIRMAR HORARIO" (crear cuenta + confirmar)
+   ***********************************************************/
+  if (submitBtn) {
+    submitBtn.addEventListener("click", async () => {
+      console.log("CLICK en CONFIRMAR HORARIO");
+      clearErrors();
+
+      // a) Validar horario seleccionado
+      const rawSelection = localStorage.getItem("pendingBooking");
+      if (!rawSelection) {
+        alert("Primero selecciona un horario en la pantalla anterior.");
+        return;
+      }
+
+      let selection;
+      try {
+        selection = JSON.parse(rawSelection);
+      } catch (e) {
+        console.error("Error parseando pendingBooking:", e);
+        alert("Ocurrió un problema con la hora seleccionada. Vuelve a escogerla.");
+        return;
+      }
+
+      // b) Validar formulario
+      const rut = rutInput?.value.trim() || "";
+      const name = nameInput?.value.trim() || "";
+      const email = emailInput?.value.trim() || "";
+      const phone = phoneInput?.value.trim() || "";
+      const password = passwordInput?.value.trim() || "";
+      const confirm = passwordConfirmInput?.value.trim() || "";
+
+      let hasError = false;
+
+      if (!rut) {
+        hasError = true;
+        if (rutError) rutError.textContent = "Ingresa el RUT del paciente.";
+      }
+      if (!name) {
+        hasError = true;
+        if (nameError) nameError.textContent = "Ingresa el nombre completo.";
+      }
+      if (!email) {
+        hasError = true;
+        if (emailError) emailError.textContent = "Ingresa un correo electrónico.";
+      }
+      if (!phone) {
+        hasError = true;
+        if (phoneError) phoneError.textContent = "Ingresa un número de celular.";
+      }
+      if (!password) {
+        hasError = true;
+        if (passwordError) passwordError.textContent = "Ingresa una contraseña.";
+      }
+      if (!confirm) {
+        hasError = true;
+        if (passwordConfirmError)
+          passwordConfirmError.textContent = "Repite la contraseña.";
+      }
+      if (password && confirm && password !== confirm) {
+        hasError = true;
+        if (passwordConfirmError)
+          passwordConfirmError.textContent = "Las contraseñas no coinciden.";
+      }
+
+      if (hasError) return;
+
+      // c) Registrar paciente en el backend
+      let response;
+      try {
+        response = await fetch(BASE_URL + "api/register", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "ngrok-skip-browser-warning": "true",
+          },
+          body: JSON.stringify({
+            rut,
+            name,
+            email,
+            phone_number: phone,
+            password,
+          }),
+        });
+      } catch (err) {
+        console.error("Error de red:", err);
+        alert("No se pudo contactar con el servidor. Intenta nuevamente.");
+        return;
+      }
+
+      const raw = await response.clone().text();
+      console.log("REGISTER RAW RESPONSE:", raw);
+
+      if (!response.ok) {
+        let msg = "Error al crear la cuenta.";
+        try {
+          const data = JSON.parse(raw);
+          if (data.detail) msg = data.detail;
+        } catch (e) {}
+        alert(msg);
+        return;
+      }
+
+      let data = {};
+      try {
+        data = JSON.parse(raw);
+      } catch (e) {}
+
+      if (data.token) {
+        localStorage.setItem("authToken", data.token);
+      }
+      if (data.user) {
+        localStorage.setItem("user", JSON.stringify(data.user));
+      }
+
+      // d) Mensaje de confirmación de reserva 🎉
+      const horaBonita =
+        (selection.startTime || selection.start_time || "").slice(0, 5);
+
+      alert(
+        `¡Reserva creada con éxito!\n\n` +
+        `Paciente: ${name}\n` +
+        `Fecha: ${selection.date}\n` +
+        `Hora: ${horaBonita} hrs`
+      );
+
+      // e) Redirigir donde quieras
+      window.location.href = "historial.html";
+    });
+  }
+}
+
+async function initRegisterSystem() {
+  const registerBtn = document.querySelector("[data-patient-submit]");
+  if (!registerBtn) {
+    // No estamos en datos.html, salir sin error
+    return;
+  }
+
+  console.log("initRegisterSystem listo en datos.html ✅");
+
+  registerBtn.addEventListener("click", async () => {
+    console.log("CLICK en CONFIRMAR HORARIO");
+
+    // 1) Verificamos que haya un horario pendiente
+    const rawSelection = localStorage.getItem("pendingBooking");
+    if (!rawSelection) {
+      alert("Primero selecciona un horario en la pantalla anterior.");
+      return;
+    }
+
+    let selection;
+    try {
+      selection = JSON.parse(rawSelection);
+    } catch (e) {
+      console.error("Error parseando pendingBooking:", e);
+      alert("Ocurrió un problema con la hora seleccionada. Vuelve a escogerla.");
+      return;
+    }
+
+    // 2) Datos del formulario
+    const rut = document.querySelector("[data-patient-rut]").value.trim();
+    const name = document.querySelector("[data-patient-fullname]").value.trim();
+    const email = document.querySelector("[data-patient-email]").value.trim();
+    const phone = document.querySelector("[data-patient-phone]").value.trim();
+    const password = document
+      .querySelector("[data-patient-password]")
+      .value.trim();
+    const confirm = document
+      .querySelector("[data-patient-password-confirm]")
+      .value.trim();
+
+    if (!rut || !name || !email || !phone || !password || !confirm) {
+      alert("Por favor completa todos los campos.");
+      return;
+    }
+
+    if (password !== confirm) {
+      alert("Las contraseñas no coinciden.");
+      return;
+    }
+
+    // 3) Llamada al backend para crear el paciente
+    // 🔁 Ajusta la URL si tu endpoint cambió (aquí uso /api/register)
+    let response;
+    try {
+      response = await fetch(BASE_URL + "api/register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "ngrok-skip-browser-warning": "true",
+        },
+        body: JSON.stringify({
+          rut,
+          name,
+          email,
+          phone_number: phone,
+          password,
+        }),
+      });
+    } catch (err) {
+      console.error("Error de red:", err);
+      alert("No se pudo contactar con el servidor. Intenta nuevamente.");
+      return;
+    }
+
+    if (!response.ok) {
+      const txt = await response.text();
+      console.error("Error backend registro:", response.status, txt);
+      alert("Error al crear la cuenta. Revisa la consola para más detalles.");
+      return;
+    }
+
+    // 4) Si llegó hasta aquí, mostramos el MENSAJE DE CONFIRMACIÓN 🎉
+    const horaBonita = (selection.startTime || selection.start_time || "")
+      .slice(0, 5);
+    alert(
+      `¡Reserva creada con éxito!\n\n` +
+        `Paciente: ${name}\n` +
+        `Fecha: ${selection.date}\n` +
+        `Hora: ${horaBonita} hrs`
+    );
+
+    // Opcional: puedes redirigir al historial o al login
+    window.location.href = "historial.html";
+  });
+}
+
+function initPatientHistoryPage() {
+  const page = document.body.dataset.page;
+  if (page !== "historial") return;
+
+  const rawUser = localStorage.getItem("user");
+  const token = localStorage.getItem("authToken");
+
+ 
+  if (!rawUser || !token) {
+    if (!window.location.href.includes("ingreseAqui.html")) {
+      window.location.href = "ingreseAqui.html";
+    }
+    return;
+  }
+
+  const user = JSON.parse(rawUser);
+
+  const nameEl = document.querySelector("[data-profile-name]");
+  const subtitleEl = document.querySelector("[data-profile-subtitle]");
+  const rutEl = document.querySelector("[data-profile-rut]");
+  const emailEl = document.querySelector("[data-profile-email]");
+  const phoneEl = document.querySelector("[data-profile-phone]");
+
+  if (nameEl) {
+    nameEl.textContent =
+      user.name ||
+      user.full_name ||
+      user.username ||
+      user.email ||
+      "Paciente";
+  }
+
+  if (subtitleEl) {
+    subtitleEl.textContent = "Paciente registrado";
+  }
+
+  if (rutEl && user.rut) {
+    rutEl.textContent = user.rut;
+  }
+  if (emailEl && user.email) {
+    emailEl.textContent = user.email;
+  }
+  if (phoneEl && user.phone_number) {
+    phoneEl.textContent = user.phone_number;
+  }
+
+  const navUserEl = document.querySelector("[data-nav-username]");
+  if (navUserEl) {
+    const firstName =
+      (user.name || user.full_name || "").split(" ")[0] || user.email;
+    navUserEl.textContent = `Hola, ${firstName}`;
+  }
+}
+
+
+/******************************
+HISTORIAL PERSONAL PACIENTE
+ ********************************/
+
+
+
+
+
+function initHistoryViews() {
+  const page = document.body?.dataset?.page;
+  if (page !== "historial") return;
+
+  const content = document.getElementById("dynamic-content");
+  const links = document.querySelectorAll(".history_menu-link, .history__menu-link");
+
+  if (!content || !links.length) return;
+
+  async function loadView(view) {
+    content.innerHTML = "<p>Cargando...</p>";
+
+    try {
+      const res = await fetch(`./${view}.html`);
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      const html = await res.text();
+      content.innerHTML = html;
+
+    
+      if (view === "historialpaciente") {
+        loadPatientHistory();
+      }
+    } catch (e) {
+      console.error(e);
+      content.innerHTML = "<p>Error al cargar la vista.</p>";
+    }
+  }
+
+  links.forEach(link => {
+    link.addEventListener("click", () => {
+      links.forEach(l => l.classList.remove("is-active"));
+      link.classList.add("is-active");
+      loadView(link.dataset.view);
+    });
+  });
+
+
+  loadView("historialpaciente");
+}
+
+
+
+async function loadPatientHistory() {
+  const container = document.getElementById("history-list");
+  if (!container) return;
+
+  const token = localStorage.getItem("authToken");
+  if (!token) {
+    container.innerHTML = "<p>Debes iniciar sesión.</p>";
+    return;
+  }
+
+  try {
+    const res = await fetch(`${BASE_URL}api/patient/history/`, {
+      headers: {
+      "Authorization": `Token ${token}`,
+      "ngrok-skip-browser-warning": "true",
+  },
+});
+    if (!res.ok) throw new Error("Error al cargar historial");
+
+    const data = await res.json();
+
+    if (data.length === 0) {
+      container.innerHTML = "<p>No tienes tratamientos registrados.</p>";
+      return;
+    }
+
+    container.innerHTML = "";
+
+    data.forEach(item => {
+      const article = document.createElement("article");
+      article.className = "history-session";
+
+      article.innerHTML = `
+        <div class="history-session__meta">
+          <div>
+            <p class="history-session__date">${item.date} • ${item.time}</p>
+            <h2 class="history-session__title">${item.treatment}</h2>
+            <p class="history-session__professional">${item.kinesiologist}</p>
+          </div>
+          <span class="history-session__status history-session__status--${item.status}">
+            ${item.status === "completed" ? "Completado" : "Pendiente"}
+          </span>
+        </div>
+      `;
+
+      container.appendChild(article);
+    });
+
+  } catch (err) {
+    console.error(err);
+    container.innerHTML = "<p>Error al cargar el historial.</p>";
+  }
+}
+
+async function loadPatientProfile() {
+  const page = document.body.dataset.page;
+  if (page !== "perfil") return;
+
+  const token = localStorage.getItem("authToken");
+  if (!token) return;
+
+  try {
+    const res = await fetch(`${BASE_URL}api/patient/profile/`, {
+      headers: {
+        "Authorization": `Token ${token}`,
+        "ngrok-skip-browser-warning": "true",
+      },
+    });
+
+    if (!res.ok) throw new Error("No se pudo cargar perfil");
+
+    const data = await res.json();
+
+    document.querySelector("[data-profile-name]").textContent = data.name || "";
+    document.querySelector("[data-profile-rut]").textContent = data.rut || "";
+    document.querySelector("[data-profile-email]").textContent = data.email || "";
+    document.querySelector("[data-profile-phone]").textContent = data.phone_number || "";
+
+    
+    document.getElementById("profileName").value = data.name || "";
+    document.getElementById("profileEmail").value = data.email || "";
+    document.getElementById("profilePhone").value = data.phone_number || "";
+
+  } catch (err) {
+    console.error("Error cargando perfil:", err);
+  }
+}
+
+
+
+function initProfilePage() {
+  const page = document.body.dataset.page;
+  if (page !== "perfil") return;
+
+  const user = JSON.parse(localStorage.getItem("user"));
+  const token = localStorage.getItem("authToken");
+
+  if (!user || !token) return;
+
+
+  document.querySelector("[data-profile-name]").textContent = user.name || "";
+  document.querySelector("[data-profile-rut]").textContent = user.rut || "";
+  document.querySelector("[data-profile-email]").textContent = user.email || "";
+  document.querySelector("[data-profile-phone]").textContent = user.phone_number || "";
+
+
+  const nameInput = document.getElementById("profileName");
+  const emailInput = document.getElementById("profileEmail");
+  const phoneInput = document.getElementById("profilePhone");
+
+  nameInput.value = user.name || "";
+  emailInput.value = user.email || "";
+  phoneInput.value = user.phone_number || "";
+
+  const view = document.getElementById("profileView");
+  const form = document.getElementById("profileForm");
+
+  document.getElementById("editProfileBtn").onclick = () => {
+    view.hidden = true;
+    form.hidden = false;
+  };
+
+  document.getElementById("cancelEditBtn").onclick = () => {
+    form.hidden = true;
+    view.hidden = false;
+  };
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+
+    const res = await fetch(`${BASE_URL}api/patient/profile/`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Token ${token}`,
+        "ngrok-skip-browser-warning": "true"
+      },
+      body: JSON.stringify({
+        name: nameInput.value,
+        email: emailInput.value,
+        phone_number: phoneInput.value
+      })
+    });
+
+    if (!res.ok) {
+      alert("Error al guardar cambios");
+      return;
+    }
+
+    const updated = await res.json();
+    localStorage.setItem("user", JSON.stringify(updated));
+
+    location.reload();
+  };
+}
+
+
+
+
+/****************************************************
+ * Boot
+ ****************************************************/
+document.addEventListener("DOMContentLoaded", () => {
+  updateAuthUI();
+
+  // Páginas
+  initKineDirectory();
+  initSchedulePage();
+
+  // Otras páginas existentes
+  initLoginSystem();
+  initPatientDataPage();
+  initRegisterSystem();
+  initPatientHistoryPage();
+  initHistoryViews();
+  initProfilePage();
+  loadPatientProfile();
+});
