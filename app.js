@@ -1159,26 +1159,28 @@ function initHistoryViews() {
 
   if (!content || !links.length) return;
 
-  async function loadView(view) {
-    content.innerHTML = "<p>Cargando...</p>";
+ async function loadView(view) {
+  content.innerHTML = "<p>Cargando...</p>";
 
-    try {
-      const res = await fetch(`./${view}.html`);
+  try {
+    const res = await fetch(`./${view}.html`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const html = await res.text();
+    content.innerHTML = html;
 
-      const html = await res.text();
-      content.innerHTML = html;
-
-    
-      if (view === "historialpaciente") {
-        loadPatientHistory();
-      }
-    } catch (e) {
-      console.error(e);
-      content.innerHTML = "<p>Error al cargar la vista.</p>";
+    if (view === "historialpaciente") {
+      loadPatientHistory();
+    } else if (view === "perfilpaciente") {
+      initProfileView();
     }
+
+  } catch (e) {
+    console.error(e);
+    content.innerHTML = "<p>Error al cargar la vista.</p>";
   }
+}
+
 
   links.forEach(link => {
     link.addEventListener("click", () => {
@@ -1347,6 +1349,99 @@ function initProfilePage() {
     localStorage.setItem("user", JSON.stringify(updated));
 
     location.reload();
+  };
+}
+
+
+
+function initProfileView() {
+  const rawUser = localStorage.getItem("user");
+  if (!rawUser) return;
+
+  let user;
+  try {
+    user = JSON.parse(rawUser);
+  } catch {
+    return;
+  }
+
+  
+  const nameSpan  = document.querySelector("[data-profile-name]");
+  const rutSpan   = document.querySelector("[data-profile-rut]");
+  const emailSpan = document.querySelector("[data-profile-email]");
+  const phoneSpan = document.querySelector("[data-profile-phone]");
+
+  
+  const nameInp  = document.getElementById("profileName");
+  const emailInp = document.getElementById("profileEmail");
+  const phoneInp = document.getElementById("profilePhone");
+
+  
+  const viewBox = document.getElementById("profileView");
+  const formBox = document.getElementById("profileForm");
+
+  
+  const editBtn   = document.getElementById("editProfileBtn");
+  const cancelBtn = document.getElementById("cancelEditBtn");
+
+ 
+  if (!viewBox || !formBox || !editBtn) return;
+
+ 
+  const name  = user.name || user.full_name || user.username || "";
+  const rut   = user.rut || "";
+  const email = user.email || "";
+  const phone = user.phone_number || user.phone || "";
+
+  if (nameSpan) nameSpan.textContent = name || "—";
+  if (rutSpan) rutSpan.textContent = rut || "—";
+  if (emailSpan) emailSpan.textContent = email || "—";
+  if (phoneSpan) phoneSpan.textContent = phone || "—";
+
+ 
+  if (nameInp) nameInp.value = name;
+  if (emailInp) emailInp.value = email;
+  if (phoneInp) phoneInp.value = phone;
+
+  
+  editBtn.onclick = () => {
+    viewBox.hidden = true;
+    formBox.hidden = false;
+  };
+
+ 
+  if (cancelBtn) {
+    cancelBtn.onclick = () => {
+      formBox.hidden = true;
+      viewBox.hidden = false;
+    };
+  }
+
+  
+  formBox.onsubmit = (e) => {
+    e.preventDefault();
+
+    const newName  = nameInp?.value.trim() || "";
+    const newEmail = emailInp?.value.trim() || "";
+    const newPhone = phoneInp?.value.trim() || "";
+
+   
+    const updated = {
+      ...user,
+      name: newName,
+      email: newEmail,
+      phone_number: newPhone,
+    };
+
+    localStorage.setItem("user", JSON.stringify(updated));
+
+    
+    if (nameSpan) nameSpan.textContent = newName || "—";
+    if (emailSpan) emailSpan.textContent = newEmail || "—";
+    if (phoneSpan) phoneSpan.textContent = newPhone || "—";
+
+    formBox.hidden = true;
+    viewBox.hidden = false;
   };
 }
 

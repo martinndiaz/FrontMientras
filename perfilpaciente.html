@@ -1,10 +1,10 @@
+
 <section class="profile-card">
   <header class="profile-card__header">
     <h2>Datos personales</h2>
     <button id="editProfileBtn" class="btn-secondary">Editar datos</button>
   </header>
 
-  <!-- Vista -->
   <div id="profileView">
     <p><strong>Nombre:</strong> <span data-profile-name></span></p>
     <p><strong>RUT:</strong> <span data-profile-rut></span></p>
@@ -12,7 +12,6 @@
     <p><strong>Teléfono:</strong> <span data-profile-phone></span></p>
   </div>
 
-  <!-- Edición -->
   <form id="profileForm" hidden>
     <div class="form-group">
       <label>Nombre completo</label>
@@ -35,20 +34,4 @@
     </div>
   </form>
 </section>
-<script>
-  document.getElementById("editProfileBtn").addEventListener("click", () => {
-    document.getElementById("profileView").hidden = true;
-    document.getElementById("profileForm").hidden = false;
-  });
 
-  document.getElementById("cancelEditBtn").addEventListener("click", () => {
-    document.getElementById("profileForm").hidden = true;
-    document.getElementById("profileView").hidden = false;
-  });
-
-  document.getElementById("profileForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    // Aquí puedes agregar la lógica para guardar los cambios del perfil
-    document.getElementById("profileForm").hidden = true;
-    document.getElementById("profileView").hidden = false;
-  });
